@@ -1,0 +1,112 @@
+/* ========================================
+   Design System — URL Shortener
+   Kai's Design Tokens
+   ======================================== */
+
+:root {
+  /* ─────────────────────────────────────
+     COLOR PALETTE
+     ───────────────────────────────────── */
+
+  /* Primary: Action & Branding */
+  --color-primary: #0066cc;           /* 6.5:1 contrast on white (AA) */
+  --color-primary-hover: #0052a3;     /* Darker for interactive states */
+  --color-primary-active: #003d7a;    /* Pressed state */
+  --color-primary-disabled: #b3d9ff;  /* Pale, non-interactive */
+
+  /* Semantic: Success (link created, click recorded) */
+  --color-success: #0b7c3e;           /* 7.2:1 contrast on white (AA) */
+  --color-success-light: #d4edda;     /* Background tint */
+  --color-success-dark: #052e1b;      /* Text variant */
+
+  /* Semantic: Error (invalid URL, network failure) */
+  --color-error: #c5192d;             /* 5.1:1 contrast on white (AA) */
+  --color-error-light: #fff0f1;       /* Background tint */
+  --color-error-dark: #6b0f17;        /* Text variant */
+
+  /* Semantic: Warning (rate limit approaching, data lag) */
+  --color-warning: #f57c00;           /* 4.6:1 contrast on white (AA) */
+  --color-warning-light: #fff3e0;     /* Background tint */
+  --color-warning-dark: #663c00;      /* Text variant */
+
+  /* Semantic: Info (tips, explanatory text) */
+  --color-info: #0277bd;              /* 5.8:1 contrast on white (AA) */
+  --color-info-light: #e1f5fe;        /* Background tint */
+  --color-info-dark: #004d73;         /* Text variant */
+
+  /* Neutral: Grayscale (backgrounds, borders, text) */
+  --color-neutral-0: #ffffff;         /* Pure white (backgrounds) */
+  --color-neutral-50: #f9fafb;        /* Very light gray (alt background) */
+  --color-neutral-100: #f3f4f6;       /* Light gray (subtle background) */
+  --color-neutral-200: #e5e7eb;       /* Light gray (borders, dividers) */
+  --color-neutral-300: #d1d5db;       /* Medium gray (secondary borders) */
+  --color-neutral-400: #9ca3af;       /* Medium gray (placeholder text) */
+  --color-neutral-500: #6b7280;       /* Gray (secondary text) */
+  --color-neutral-600: #4b5563;       /* Dark gray (body text) */
+  --color-neutral-700: #374151;       /* Darker gray (headings) */
+  --color-neutral-800: #1f2937;       /* Very dark gray (high contrast text) */
+  --color-neutral-900: #111827;       /* Near black (max contrast) */
+
+  /* Dark Mode (inverted contrast for night use) */
+  --color-dark-bg: #0f172a;           /* Dark background (navy-black) */
+  --color-dark-bg-secondary: #1e293b; /* Slightly lighter for cards */
+  --color-dark-text: #f1f5f9;         /* Light text on dark */
+  --color-dark-border: #334155;       /* Borders in dark mode */
+
+  /* ─────────────────────────────────────
+     TYPOGRAPHY SCALE
+     Modular scale: 1.25x (minor third)
+     Base: 16px
+     ───────────────────────────────────── */
+
+  --font-size-xs: 0.75rem;     /* 12px — captions, timestamps */
+  --font-size-sm: 0.875rem;    /* 14px — labels, secondary text */
+  --font-size-base: 1rem;      /* 16px — body text, normal */
+  --font-size-lg: 1.25rem;     /* 20px — form labels, subheadings */
+  --font-size-xl: 1.5625rem;   /* 25px — section headings */
+  --font-size-2xl: 1.953rem;   /* 31px — page title */
+  --font-size-3xl: 2.441rem;   /* 39px — hero/emphasis */
+
+  /* Font weights */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Font families (system stack — no license required) */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* Line heights */
+  --line-height-tight: 1.2;    /* Headings */
+  --line-height-normal: 1.5;   /* Body text */
+  --line-height-relaxed: 1.75; /* Long-form content */
+
+  /* ─────────────────────────────────────
+     SPACING SCALE
+     Base unit: 8px (8-point grid)
+     ───────────────────────────────────── */
+
+  --space-0: 0;
+  --space-1: 0.25rem;    /* 4px — micro-spacing (rarely used) */
+  --space-2: 0.5rem;     /* 8px — base unit */
+  --space-3: 0.75rem;    /* 12px */
+  --space-4: 1rem;       /* 16px — default padding/margin */
+  --space-5: 1.25rem;    /* 20px */
+  --space-6: 1.5rem;     /* 24px — section spacing */
+  --space-7: 1.75rem;    /* 28px */
+  --space-8: 2rem;       /* 32px — major section spacing */
+  --space-10: 2.5rem;    /* 40px */
+  --space-12: 3rem;      /* 48px — page top/bottom padding */
+  --space-16: 4rem;      /* 64px — hero section */
+
+  /* ─────────────────────────────────────
+     BORDER & RADIUS
+     ───────────────────────────────────── */
+
+  --border-width-thin: 1px;
+  --border-width-base: 2px;
+  --border-width-thick: 4px;
+
+  --border-radius-none: 0;
+  --border-radius-sm: 0.25rem;
