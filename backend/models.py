@@ -1,75 +1,43 @@
-from pydantic import BaseModel, HttpUrl, field_validator
+from sqlalchemy import Column, String, Integer, DateTime, Text, Index, BigInteger, func, ForeignKey
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import relationship
 from datetime import datetime
-from typing import Optional
+import uuid
 
+Base = declarative_base()
 
-class ShortenRequest(BaseModel):
-    long_url: str
+class URL(Base):
+    __tablename__ = "urls"
+    
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    short_code = Column(String(6), unique=True, nullable=False, index=True)
+    long_url = Column(Text, nullable=False)
+    long_url_hash = Column(String(64), nullable=False, index=True)  # SHA-256 hash for deduplication
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_by_ip = Column(String(45), nullable=True)  # IPv4 or IPv6
+    stats_secret = Column(String(32), nullable=False, unique=True)  # Secret token for stats access
+    
+    clicks = relationship("Click", back_populates="url", cascade="all, delete-orphan")
+    
+    __table_args__ = (
+        Index("idx_long_url_hash", "long_url_hash"),
+        Index("idx_short_code", "short_code"),
+    )
 
-    @field_validator("long_url")
-    @classmethod
-    def validate_url(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("URL cannot be empty")
-        # Block dangerous schemes — Sam's AC: "Reject URLs with obvious malicious intent"
-        lower = v.lower()
-        for scheme in ("javascript:", "data:", "vbscript:", "file:"):
-            if lower.startswith(scheme):
-                raise ValueError(f"URL scheme not allowed")
-        if not (lower.startswith("http://") or lower.startswith("https://")):
-            raise ValueError("URL must start with http:// or https://")
-        if len(v) > 8192:
-            raise ValueError("URL exceeds maximum length")
-        return v
-
-
-class ShortenResponse(BaseModel):
-    short_code: str
-    short_url: str
-    long_url: str
-    created_at: datetime
-
-
-class ClickRecord(BaseModel):
-    short_code: str
-    clicked_at: datetime
-    country: Optional[str]
-    device_category: Optional[str]
-    browser_family: Optional[str]
-    referrer_domain: Optional[str]
-
-
-# Analytics response shapes
-
-class TimeSeriesPoint(BaseModel):
-    bucket: datetime
-    clicks: int
-
-
-class CountryCount(BaseModel):
-    country: str
-    clicks: int
-
-
-class DeviceBreakdown(BaseModel):
-    device_category: str
-    clicks: int
-    percentage: float
-
-
-class ReferrerCount(BaseModel):
-    referrer_domain: str
-    clicks: int
-
-
-class AnalyticsResponse(BaseModel):
-    short_code: str
-    long_url: str
-    created_at: datetime
-    total_clicks: int
-    hourly_last_24h: list[TimeSeriesPoint]
-    daily_last_30d: list[TimeSeriesPoint]
-    top_countries: list[CountryCount]
-    device_breakdown: list[DeviceBreakdown]
-    top_referrers: list[ReferrerCount]
+class Click(Base):
+    __tablename__ = "clicks"
+    
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    url_id = Column(String(36), ForeignKey("urls.id"), nullable=False, index=True)
+    clicked_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    ip_address = Column(String(45), nullable=True)
+    user_agent = Column(Text, nullable=True)
+    referrer = Column(Text, nullable=True)
+    country = Column(String(2), nullable=True)  # ISO 3166-1 alpha-2 code
+    
+    url = relationship("URL", back_populates="clicks")
+    
+    __table_args__ = (
+        Index("idx_url_id_clicked_at", "url_id", "clicked_at"),  # For time-series queries
+        Index("idx_clicked_at", "clicked_at"),  # For time-series partitioning
+    )

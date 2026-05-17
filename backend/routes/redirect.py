@@ -1,57 +1,57 @@
-from fastapi import APIRouter, Depends, Request, BackgroundTasks
-from fastapi.responses import RedirectResponse, HTMLResponse
-import asyncpg
+from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi.responses import RedirectResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+import logging
+import asyncio
 
-from backend.database import get_conn
-from backend.cache import get_cached_url, set_cached_url
-from backend.analytics import record_click
+from backend.database import get_session
+from backend.models import URL, Click
+from backend.utils.rate_limit import check_rate_limit
+from backend.utils.geoip import get_country_from_ip
+from backend.utils.analytics_queue import enqueue_click
 
-router = APIRouter(tags=["redirect"])
-
-_404_HTML = """
-<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><title>Link Not Found</title></head>
-<body style="font-family:sans-serif;text-align:center;padding:4rem">
-  <h1>404 — Link Not Found</h1>
-  <p>This short link doesn't exist or has been removed.</p>
-  <a href="/">Create a new short link</a>
-</body>
-</html>
-"""
-
+logger = logging.getLogger(__name__)
+router = APIRouter()
 
 @router.get("/{short_code}")
 async def redirect(
     short_code: str,
     request: Request,
-    background_tasks: BackgroundTasks,
-    conn: asyncpg.Connection = Depends(get_conn),
+    session: AsyncSession = Depends(get_session)
 ):
     """
-    User Story 2: Redirect to Original URL.
-    Cache-first lookup. Analytics write is a background task — never blocks redirect.
-    Sam's AC: redirect within 100ms; friendly 404 if not found.
+    Redirect to the long URL.
+    
+    Uses 302 (temporary) redirect to ensure every click hits the server for analytics.
+    Analytics write is queued asynchronously and does NOT block the redirect response.
+    Rate limited to 1000 req/min per IP.
     """
-    # Skip API routes that might match the pattern
-    if short_code in ("api", "docs", "openapi.json", "redoc"):
-        return HTMLResponse(_404_HTML, status_code=404)
-
-    # Cache-first
-    long_url = await get_cached_url(short_code)
-
-    if long_url is None:
-        row = await conn.fetchrow(
-            "SELECT long_url FROM urls WHERE short_code = $1",
-            short_code,
+    client_ip = request.client.host
+    
+    # Check rate limit (1000 req/min for redirects)
+    await check_rate_limit(client_ip, "redirect", limit=1000, window=60)
+    
+    # Look up short code
+    stmt = select(URL).where(URL.short_code == short_code)
+    result = await session.execute(stmt)
+    url_record = result.scalar_one_or_none()
+    
+    if not url_record:
+        raise HTTPException(status_code=404, detail="Short URL not found")
+    
+    # Queue analytics write asynchronously (does not block redirect)
+    # This uses asyncio.create_task to fire-and-forget, avoiding event loop starvation
+    asyncio.create_task(
+        enqueue_click(
+            url_id=url_record.id,
+            ip_address=client_ip,
+            user_agent=request.headers.get("user-agent"),
+            referrer=request.headers.get("referer"),
+            session=session
         )
-        if not row:
-            return HTMLResponse(_404_HTML, status_code=404)
-        long_url = row["long_url"]
-        await set_cached_url(short_code, long_url)
-
-    # Fire analytics write after response — never blocks redirect
-    # Architecture decision: BackgroundTasks per Leo's spec
-    background_tasks.add_task(record_click, short_code, request)
-
-    return RedirectResponse(url=long_url, status_code=302)
+    )
+    
+    # Return 302 redirect (temporary, not cached by browsers/CDNs)
+    # This ensures every click hits the server for accurate analytics
+    return RedirectResponse(url=url_record.long_url, status_code=302)
