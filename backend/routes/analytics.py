@@ -1,132 +1,59 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-import asyncpg
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 
-from backend.database import get_conn
-from backend.models import (
-    AnalyticsResponse,
-    TimeSeriesPoint,
-    CountryCount,
-    DeviceBreakdown,
-    ReferrerCount,
-)
+from backend.database import get_session
+from backend.models import URL, Click
 
-router = APIRouter(tags=["analytics"])
+router = APIRouter()
 
 
-@router.get("/analytics/{short_code}", response_model=AnalyticsResponse)
+@router.get("/{short_code}")
 async def get_analytics(
     short_code: str,
-    conn: asyncpg.Connection = Depends(get_conn),
+    session: AsyncSession = Depends(get_session),
 ):
-    """
-    User Story 3: View Click Analytics.
-    Returns total clicks, time series, countries, devices, referrers.
-    No auth required — anyone with the short code can view stats.
-    """
-    url_row = await conn.fetchrow(
-        "SELECT short_code, long_url, created_at FROM urls WHERE short_code = $1",
-        short_code,
-    )
-    if not url_row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Short code not found")
+    """Get click analytics for a shortened URL"""
+    stmt = select(URL).where(URL.short_code == short_code)
+    result = await session.execute(stmt)
+    url = result.scalars().first()
 
-    total = await conn.fetchval(
-        "SELECT COUNT(*) FROM clicks WHERE short_code = $1",
-        short_code,
-    )
+    if not url:
+        raise HTTPException(status_code=404, detail="Short URL not found")
 
-    # Hourly buckets for last 24h
-    hourly_rows = await conn.fetch(
-        """
-        SELECT
-            date_trunc('hour', clicked_at) AS bucket,
-            COUNT(*) AS clicks
-        FROM clicks
-        WHERE short_code = $1
-          AND clicked_at >= NOW() - INTERVAL '24 hours'
-        GROUP BY bucket
-        ORDER BY bucket ASC
-        """,
-        short_code,
-    )
+    stmt = select(Click).where(Click.url_id == url.id)
+    result = await session.execute(stmt)
+    clicks = result.scalars().all()
 
-    # Daily buckets for last 30d
-    daily_rows = await conn.fetch(
-        """
-        SELECT
-            date_trunc('day', clicked_at) AS bucket,
-            COUNT(*) AS clicks
-        FROM clicks
-        WHERE short_code = $1
-          AND clicked_at >= NOW() - INTERVAL '30 days'
-        GROUP BY bucket
-        ORDER BY bucket ASC
-        """,
-        short_code,
-    )
+    return {
+        "short_code": url.short_code,
+        "original_url": url.original_url,
+        "total_clicks": len(clicks),
+        "created_at": url.created_at.isoformat(),
+        "clicks": [click.to_dict() for click in clicks],
+    }
 
-    # Top 5 countries
-    country_rows = await conn.fetch(
-        """
-        SELECT
-            COALESCE(country, 'Unknown') AS country,
-            COUNT(*) AS clicks
-        FROM clicks
-        WHERE short_code = $1
-        GROUP BY country
-        ORDER BY clicks DESC
-        LIMIT 5
-        """,
-        short_code,
-    )
 
-    # Device breakdown with percentages
-    device_rows = await conn.fetch(
-        """
-        SELECT
-            COALESCE(device_category, 'Unknown') AS device_category,
-            COUNT(*) AS clicks
-        FROM clicks
-        WHERE short_code = $1
-        GROUP BY device_category
-        ORDER BY clicks DESC
-        """,
-        short_code,
-    )
+@router.get("/")
+async def get_all_analytics(
+    session: AsyncSession = Depends(get_session),
+):
+    """Get analytics for all shortened URLs"""
+    stmt = select(URL)
+    result = await session.execute(stmt)
+    urls = result.scalars().all()
 
-    total_for_pct = total or 1  # avoid division by zero
-    device_breakdown = [
-        DeviceBreakdown(
-            device_category=r["device_category"],
-            clicks=r["clicks"],
-            percentage=round((r["clicks"] / total_for_pct) * 100, 1),
-        )
-        for r in device_rows
-    ]
+    analytics = []
+    for url in urls:
+        stmt = select(Click).where(Click.url_id == url.id)
+        result = await session.execute(stmt)
+        clicks = result.scalars().all()
+        
+        analytics.append({
+            "short_code": url.short_code,
+            "original_url": url.original_url,
+            "total_clicks": len(clicks),
+            "created_at": url.created_at.isoformat(),
+        })
 
-    # Top 5 referrers
-    referrer_rows = await conn.fetch(
-        """
-        SELECT
-            COALESCE(referrer_domain, 'Direct') AS referrer_domain,
-            COUNT(*) AS clicks
-        FROM clicks
-        WHERE short_code = $1
-        GROUP BY referrer_domain
-        ORDER BY clicks DESC
-        LIMIT 5
-        """,
-        short_code,
-    )
-
-    return AnalyticsResponse(
-        short_code=url_row["short_code"],
-        long_url=url_row["long_url"],
-        created_at=url_row["created_at"],
-        total_clicks=total,
-        hourly_last_24h=[TimeSeriesPoint(bucket=r["bucket"], clicks=r["clicks"]) for r in hourly_rows],
-        daily_last_30d=[TimeSeriesPoint(bucket=r["bucket"], clicks=r["clicks"]) for r in daily_rows],
-        top_countries=[CountryCount(country=r["country"], clicks=r["clicks"]) for r in country_rows],
-        device_breakdown=device_breakdown,
-        top_referrers=[ReferrerCount(referrer_domain=r["referrer_domain"], clicks=r["clicks"]) for r in referrer_rows],
-    )
+    return analytics

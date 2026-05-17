@@ -1,61 +1,93 @@
-import os
-from fastapi import APIRouter, Depends, HTTPException, status
-import asyncpg
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+import string
+import random
 
-from backend.database import get_conn
-from backend.models import ShortenRequest, ShortenResponse
-from backend.codegen import generate_short_code
+from backend.database import get_session
+from backend.models import URL, Click
 
-BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000")
-
-router = APIRouter(tags=["urls"])
+router = APIRouter()
 
 
-@router.post("/shorten", response_model=ShortenResponse, status_code=status.HTTP_201_CREATED)
+def generate_short_code(length: int = 6) -> str:
+    chars = string.ascii_letters + string.digits
+    return "".join(random.choice(chars) for _ in range(length))
+
+
+@router.post("/shorten")
 async def shorten_url(
-    body: ShortenRequest,
-    conn: asyncpg.Connection = Depends(get_conn),
+    request: dict,
+    session: AsyncSession = Depends(get_session),
 ):
-    """
-    User Story 1: Create a Shortened URL.
-    Idempotent: same long_url returns the same short_code.
-    """
-    # Idempotency check — Sam's AC: "Duplicate URL → return the same short code"
-    existing = await conn.fetchrow(
-        "SELECT short_code, long_url, created_at FROM urls WHERE long_url = $1",
-        body.long_url,
-    )
-    if existing:
-        return ShortenResponse(
-            short_code=existing["short_code"],
-            short_url=f"{BASE_URL}/{existing['short_code']}",
-            long_url=existing["long_url"],
-            created_at=existing["created_at"],
-        )
+    """Create a shortened URL"""
+    if not isinstance(request, dict) or "original_url" not in request:
+        raise HTTPException(status_code=400, detail="original_url is required")
 
-    # Collision-safe insert with up to 3 retries
-    for attempt in range(3):
-        code = generate_short_code()
-        try:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO urls (short_code, long_url)
-                VALUES ($1, $2)
-                RETURNING short_code, long_url, created_at
-                """,
-                code,
-                body.long_url,
-            )
-            return ShortenResponse(
-                short_code=row["short_code"],
-                short_url=f"{BASE_URL}/{row['short_code']}",
-                long_url=row["long_url"],
-                created_at=row["created_at"],
-            )
-        except asyncpg.UniqueViolationError:
-            if attempt == 2:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Failed to generate unique short code. Please retry.",
-                )
-            continue
+    original_url = request.get("original_url")
+    if not original_url:
+        raise HTTPException(status_code=400, detail="original_url cannot be empty")
+
+    short_code = generate_short_code()
+    
+    # Ensure uniqueness
+    while True:
+        stmt = select(URL).where(URL.short_code == short_code)
+        existing = await session.execute(stmt)
+        if not existing.scalars().first():
+            break
+        short_code = generate_short_code()
+
+    new_url = URL(short_code=short_code, original_url=original_url)
+    session.add(new_url)
+    await session.commit()
+    await session.refresh(new_url)
+
+    return {
+        "short_code": new_url.short_code,
+        "original_url": new_url.original_url,
+        "created_at": new_url.created_at.isoformat(),
+    }
+
+
+@router.get("/{short_code}")
+async def redirect_url(
+    short_code: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """Redirect to original URL and record click"""
+    stmt = select(URL).where(URL.short_code == short_code)
+    result = await session.execute(stmt)
+    url = result.scalars().first()
+
+    if not url or not url.is_active:
+        raise HTTPException(status_code=404, detail="Short URL not found")
+
+    # Record click
+    click = Click(
+        url_id=url.id,
+        user_agent=request.headers.get("user-agent"),
+        referrer=request.headers.get("referer"),
+        ip_address=request.client.host if request.client else None,
+    )
+    session.add(click)
+    await session.commit()
+
+    return {"redirect_url": url.original_url}
+
+
+@router.get("/info/{short_code}")
+async def get_url_info(
+    short_code: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """Get information about a shortened URL"""
+    stmt = select(URL).where(URL.short_code == short_code)
+    result = await session.execute(stmt)
+    url = result.scalars().first()
+
+    if not url:
+        raise HTTPException(status_code=404, detail="Short URL not found")
+
+    return url.to_dict()
